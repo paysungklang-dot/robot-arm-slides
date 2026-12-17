@@ -389,6 +389,10 @@ math{font-size:1.2em}
   <div class="pos card" style="left:96px;top:330px;width:540px;border-color:rgba(215,38,46,.35)">
     <p><b style="color:#FF7A7A">Backlash :</b> ระยะฟรีในชุดเกียร์ ซึ่งเกิดจากการที่ตัวฟันเฟืองขบกันไม่สนิท เนื่องจากชิ้นงานเกิดการเสียรูปหรือสึกหรอ</p>
   </div>
+  <div class="pos card tight" style="left:96px;top:470px;width:540px;padding:10px 10px 8px;border-color:rgba(215,38,46,.25)">
+    <canvas id="blCanvas" style="width:520px;height:300px;display:block"></canvas>
+    <p class="src" style="font-size:12.5px;margin:4px 6px 0">ภาพจำลองเพื่ออธิบายหลักการ (ขยายให้เห็นชัดเกินจริง) ไม่ใช่ข้อมูลที่วัดจริง · จุดสีเหลือง = ฟันแตะหมุด, จุดสีแดง = มีช่องว่าง</p>
+  </div>
   <div class="lbl warn" data-a="teeth" style="left:1240px;top:180px">ฟันของจานไซคลอยด์</div>
 </section>
 
@@ -30873,6 +30877,7 @@ void main() {
       camera.lookAt(controls.target);
     } else controls.update();
     camera.setViewOffset(vw, vh, -live.shift * vw, 0, vw, vh);
+    if (BL && slides[cur] && slides[cur].dataset.s === "focus") BL.draw(now);
     renderer.render(scene, camera);
     drawLines();
     requestAnimationFrame(frame);
@@ -30881,6 +30886,119 @@ void main() {
     e.stopPropagation();
     W.t0 = performance.now() / 1e3 - 0.5;
   }));
+  var BL = (() => {
+    const cv = $("#blCanvas");
+    if (!cv) return null;
+    const ctx = cv.getContext("2d"), DPR = Math.min(2, devicePixelRatio || 1);
+    const CW = 520, CH = 300;
+    cv.width = CW * DPR;
+    cv.height = CH * DPR;
+    ctx.scale(DPR, DPR);
+    const N = 11, LOBES = N - 1, R = 1, Rr = 0.12, E = 0.055;
+    function profile(def) {
+      const pts = [], M = 720;
+      for (let k = 0; k < M; k++) {
+        const t = k / M * Math.PI * 2;
+        const psi = Math.atan2(Math.sin((1 - N) * t), R / (E * N) - Math.cos((1 - N) * t));
+        let x = R * Math.cos(t) - Rr * Math.cos(t + psi) - E * Math.cos(N * t);
+        let y = -R * Math.sin(t) + Rr * Math.sin(t + psi) + E * Math.sin(N * t);
+        if (def) {
+          const a = Math.atan2(y, x), r = Math.hypot(x, y);
+          const lobe = (a / (Math.PI * 2) * LOBES % LOBES + LOBES) % LOBES, li = Math.floor(lobe), f = lobe - li;
+          const shrink = [0, 0.035, 0.012, 0.05, 0, 0.028, 0.045, 8e-3, 0.038, 0.02][li];
+          const skew = [0, 0.02, -0.025, 0.015, 0.03, -0.02, 0, 0.025, -0.015, 0.02][li];
+          const rr = r - 1.6 * shrink * Math.sin(Math.PI * f) ** 2 - 0.012 + skew * Math.sin(Math.PI * 2 * f) * 1.1;
+          x = rr * Math.cos(a);
+          y = rr * Math.sin(a);
+        }
+        pts.push([x, y]);
+      }
+      return pts;
+    }
+    const P0 = profile(false), P1 = profile(true);
+    const st = [{ out: 0 }, { out: 0 }];
+    const BACK = 0.09;
+    function panel(ox, P, def, s, phi, time) {
+      const sc = 108, cx = ox + 130, cy = 140;
+      const target = -phi / LOBES;
+      if (def) {
+        if (target - s.out > BACK / 2) s.out = target - BACK / 2;
+        if (s.out - target > BACK / 2) s.out = target + BACK / 2;
+      } else s.out = target;
+      const rot = s.out, dx = E * Math.cos(phi), dy = E * Math.sin(phi);
+      const tf = ([x, y]) => {
+        const c = Math.cos(rot), sn = Math.sin(rot);
+        return [cx + (x * c - y * sn + dx) * sc, cy - (x * sn + y * c + dy) * sc];
+      };
+      ctx.beginPath();
+      ctx.arc(cx, cy, (R + Rr + 0.06) * sc, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,.12)";
+      ctx.lineWidth = 10;
+      ctx.stroke();
+      const W2 = P.map(tf);
+      ctx.beginPath();
+      W2.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.closePath();
+      ctx.fillStyle = def ? "rgba(178,40,48,.88)" : "rgba(205,210,218,.9)";
+      ctx.fill();
+      ctx.strokeStyle = def ? "#ff8a8a" : "#ffffff";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const [bx, by] = tf([0, 0]);
+      ctx.beginPath();
+      ctx.arc(bx, by, 0.2 * sc, 0, Math.PI * 2);
+      ctx.fillStyle = "#0c0a0b";
+      ctx.fill();
+      const [mx, my] = tf([0.55, 0]);
+      ctx.beginPath();
+      ctx.arc(mx, my, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#FFC93C";
+      ctx.fill();
+      let gaps = 0;
+      for (let k = 0; k < N; k++) {
+        const a = k / N * Math.PI * 2, px = cx + R * Math.cos(a) * sc, py = cy - R * Math.sin(a) * sc;
+        let d = 1e9;
+        for (let i = 0; i < W2.length; i += 2) {
+          const q = W2[i];
+          const dd = Math.hypot(q[0] - px, q[1] - py);
+          if (dd < d) d = dd;
+        }
+        const gap = d / sc - Rr, open = gap > 0.018;
+        if (open) gaps++;
+        ctx.beginPath();
+        ctx.arc(px, py, Rr * sc, 0, Math.PI * 2);
+        ctx.fillStyle = open ? "rgba(40,40,44,1)" : "#3a3d44";
+        ctx.fill();
+        ctx.lineWidth = open ? 2.2 : 1.6;
+        ctx.strokeStyle = open ? "#FF5A5A" : "#FFC93C";
+        ctx.stroke();
+      }
+      return gaps;
+    }
+    let t0 = null;
+    function draw(now) {
+      if (t0 === null) t0 = now;
+      const time = (now - t0) / 1e3;
+      const phi = Math.sin(time * 0.9) * 5.2 + time * 0;
+      ctx.clearRect(0, 0, CW, CH);
+      panel(0, P0, false, st[0], phi, time);
+      const g = panel(260, P1, true, st[1], phi, time);
+      const lag = Math.abs(-phi / LOBES - st[1].out);
+      const inBand = lag > BACK / 2 - 2e-3 ? 0 : 1;
+      ctx.font = '600 14px "IBM Plex Sans Thai", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#F4F6F8";
+      ctx.fillText("\u0E1F\u0E31\u0E19\u0E2A\u0E21\u0E1A\u0E39\u0E23\u0E13\u0E4C \u0E02\u0E1A\u0E01\u0E31\u0E19\u0E2A\u0E19\u0E34\u0E17", 130, 292);
+      ctx.fillStyle = "#FF7A7A";
+      ctx.fillText("\u0E1F\u0E31\u0E19\u0E40\u0E2A\u0E35\u0E22\u0E23\u0E39\u0E1B \u0E21\u0E35\u0E0A\u0E48\u0E2D\u0E07\u0E27\u0E48\u0E32\u0E07 " + g + " \u0E08\u0E38\u0E14", 390, 292);
+      if (inBand) {
+        ctx.fillStyle = "rgba(215,38,46,.9)";
+        ctx.font = '700 13px "IBM Plex Sans Thai", sans-serif';
+        ctx.fillText("\u0E2B\u0E21\u0E38\u0E19\u0E01\u0E25\u0E31\u0E1A\u0E17\u0E34\u0E28: \u0E08\u0E32\u0E19\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E02\u0E22\u0E31\u0E1A = Backlash", 390, 18);
+      }
+    }
+    return { draw };
+  })();
   resize();
   loadAll().then(() => {
     const h = parseInt((location.hash.match(/^#s(\d+)$/) || [])[1] || "1", 10) - 1;
